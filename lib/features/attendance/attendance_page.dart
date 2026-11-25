@@ -45,6 +45,19 @@ class _AttendancePageState extends State<AttendancePage> {
     await _load();
   }
 
+  Future<void> _clockOut() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await _repo.clockOut();
+    } catch (_) {
+      _error = '퇴근 처리에 실패했어요';
+    }
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final today = _today;
@@ -73,6 +86,14 @@ class _AttendancePageState extends State<AttendancePage> {
                             ? _clockIn
                             : null,
                     child: const Text('출근하기'),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed:
+                        !_busy && today.status != AttendanceStatus.offWork
+                            ? _clockOut
+                            : null,
+                    child: const Text('퇴근하기'),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 16),

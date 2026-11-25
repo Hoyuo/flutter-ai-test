@@ -32,4 +32,6 @@ class AttendanceRepository {
   }
 
   Future<void> clockIn() => _dio.post<void>('/attendance/clock-in');
+
+  Future<void> clockOut() => _dio.post<void>('/attendance/clock-out');
 }

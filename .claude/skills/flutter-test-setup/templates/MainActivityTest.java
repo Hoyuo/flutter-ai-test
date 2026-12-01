@@ -1,4 +1,4 @@
-package com.example.attendance_app;
+package com.example.attendance_app; // TODO(setup): 앱의 namespace로 바꾼다
 
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;

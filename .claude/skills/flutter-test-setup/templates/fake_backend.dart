@@ -1,17 +1,36 @@
-import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:async';
 
-import 'package:dio/dio.dart';
-
-/// Fake 백엔드에 들어온 요청 한 건.
+/// Fake 백엔드에 들어온 요청 한 건. 어떤 HTTP 클라이언트를 쓰든 같은 모양이다.
 class RecordedRequest {
-  RecordedRequest(this.method, this.path, this.headers, this.body);
-  final String method;
+  RecordedRequest({
+    required this.method,
+    required this.path,
+    required this.query,
+    required this.headers,
+    required this.body,
+  });
+
+  final String method; // 대문자
   final String path;
+  final Map<String, String> query;
   final Map<String, dynamic> headers;
+
+  /// JSON 요청이면 디코딩된 Map/List, 아니면 클라이언트가 넘긴 값 그대로.
   final Object? body;
 
-  String get route => '$method $path';
+  /// 라우트의 `:id` 같은 경로 변수. 매칭된 뒤 채워진다.
+  Map<String, String> params = const {};
+
+  /// 매칭된 라우트 패턴. 예: 'DELETE /todos/:id'. 매칭 전에는 실제 경로.
+  late String route = '$method $path';
+
+  /// 헤더를 대소문자 구분 없이 찾는다.
+  String? header(String name) {
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase() == name.toLowerCase()) return '${e.value}';
+    }
+    return null;
+  }
 }
 
 /// Fake 핸들러가 돌려주는 응답.
@@ -19,7 +38,7 @@ class FakeResponse {
   const FakeResponse(this.status, [this.body, this.delay = Duration.zero]);
   const FakeResponse.ok([Object? body]) : this(200, body);
   final int status;
-  final Object? body;
+  final Object? body; // JSON으로 인코딩된다. null이면 빈 바디
   final Duration delay;
 }
 
@@ -27,12 +46,18 @@ typedef FakeHandler = FakeResponse Function(RecordedRequest req);
 
 /// 도메인별 Fake API가 구현한다. 상태는 클래스 필드로 들고, 라우트를 등록한다.
 abstract class FakeApi {
-  Map<String, FakeHandler> get routes; // key: 'GET /path'
+  /// key: 'GET /path' 또는 경로 변수를 쓴 'DELETE /todos/:id'
+  Map<String, FakeHandler> get routes;
 }
 
-/// Dio의 네트워크 계층만 바꿔치기하는 어댑터.
-/// 위젯 테스트와 Patrol E2E 모두 앱 프로세스 안에서 이 객체를 공유한다.
-class FakeBackend implements HttpClientAdapter {
+/// 정의되지 않은 API가 호출됐을 때 던진다.
+class UndefinedFakeRoute extends StateError {
+  UndefinedFakeRoute(String route) : super('Fake 백엔드에 정의되지 않은 API: $route');
+}
+
+/// 전송 계층과 무관한 Fake 서버. 위젯 테스트와 Patrol E2E가 앱 프로세스 안에서 공유한다.
+/// 앱의 HTTP 클라이언트에는 transports/ 의 어댑터로 연결한다.
+class FakeBackend {
   FakeBackend(List<FakeApi> apis) {
     for (final api in apis) {
       for (final MapEntry(:key, :value) in api.routes.entries) {
@@ -45,45 +70,61 @@ class FakeBackend implements HttpClientAdapter {
   final _routes = <String, FakeHandler>{};
   final requests = <RecordedRequest>[];
 
-  /// 'POST /attendance/clock-in' 처럼 라우트별 호출 횟수.
-  int calls(String route) => requests.where((r) => r.route == route).length;
+  /// 정의되지 않은 API 호출 목록. 앱이 예외를 삼켜도 테스트가 알 수 있게 남긴다.
+  /// test_kit의 pumpApp이 테스트가 끝날 때 비어 있는지 확인한다.
+  final undefinedCalls = <String>[];
+
+  /// 호출 횟수. 패턴('DELETE /todos/:id')과 실제 경로('DELETE /todos/3') 둘 다 받는다.
+  int calls(String route) => requests.where((r) => _is(r, route)).length;
 
   RecordedRequest last(String route) =>
-      requests.lastWhere((r) => r.route == route);
+      requests.lastWhere((r) => _is(r, route));
 
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    final req = RecordedRequest(
-      options.method.toUpperCase(),
-      options.uri.path,
-      Map.of(options.headers),
-      options.data,
-    );
+  bool _is(RecordedRequest r, String route) =>
+      r.route == route || '${r.method} ${r.path}' == route;
+
+  /// 전송 어댑터가 부른다.
+  Future<FakeResponse> handle(RecordedRequest req) async {
     requests.add(req);
-
-    final handler = _routes[req.route];
+    final handler = _match(req);
     if (handler == null) {
-      // 정의되지 않은 API 호출은 조용히 넘어가지 않고 테스트를 실패시킨다.
-      throw StateError('Fake 백엔드에 정의되지 않은 API: ${req.route}');
+      undefinedCalls.add(req.route);
+      throw UndefinedFakeRoute(req.route);
     }
     final res = handler(req);
     if (res.delay > Duration.zero) await Future<void>.delayed(res.delay);
-
-    return ResponseBody.fromString(
-      res.body == null ? '' : jsonEncode(res.body),
-      res.status,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    );
+    return res;
   }
 
-  @override
-  void close({bool force = false}) {}
+  FakeHandler? _match(RecordedRequest req) {
+    final exact = _routes['${req.method} ${req.path}'];
+    if (exact != null) return exact;
+
+    final segments = req.path.split('/');
+    for (final MapEntry(key: pattern, value: handler) in _routes.entries) {
+      final space = pattern.indexOf(' ');
+      if (pattern.substring(0, space) != req.method) continue;
+      final parts = pattern.substring(space + 1).split('/');
+      if (parts.length != segments.length) continue;
+      final params = <String, String>{};
+      var ok = true;
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].startsWith(':')) {
+          params[parts[i].substring(1)] = Uri.decodeComponent(segments[i]);
+        } else if (parts[i] != segments[i]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        req
+          ..params = params
+          ..route = pattern;
+        return handler;
+      }
+    }
+    return null;
+  }
 }
 
 /// 테스트용 고정 시계.

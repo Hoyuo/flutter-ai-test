@@ -9,11 +9,16 @@ lib/
   di.dart                 get_it 설정. configureDependencies(httpAdapter:)로 Dio 네트워크 계층만 교체
   keys.dart               위젯 Key 상수 (K.clockInButton …). 없는 키는 컴파일 에러
 test_support/             위젯 테스트와 Patrol E2E가 공유하는 테스트 키트
-  fake_backend.dart       Dio HttpClientAdapter 구현. 라우팅, 요청 기록, FakeClock
+  fake_backend.dart       전송 계층과 무관한 Fake 서버 코어. 라우팅(경로 변수), 요청 기록, FakeClock
+  fake_dio.dart           코어를 Dio에 연결하는 어댑터 (backend.dioAdapter)
   fake_attendance_api.dart  도메인 Fake 서버: 상태 = 필드, 케이스 = named constructor
-  test_kit.dart           $.pumpApp(backend:)
+  fake_auth_api.dart      로그인 Fake 서버 (계정 목록, 토큰 발급)
+  test_kit.dart           $.pumpApp(backend:). 기본은 로그인된 상태, 로그인 화면부터는 signedIn: false
 test/                     위젯 테스트 (patrolWidgetTest, 에뮬레이터 불필요, 수 초)
 patrol_test/              Patrol E2E (patrolTest, 실기기/에뮬레이터)
+samples/                  스킬 검증용 미니 앱. 다른 스택에서 설치 스킬이 동작하는지 확인한 결과물
+  todo_http_riverpod/     http + Riverpod + shared_preferences
+  notes_retrofit_bloc/    Retrofit + Bloc + secure storage + WebSocket
 ```
 
 ## 실행
@@ -35,3 +40,18 @@ patrol test -d emulator-5554                   # E2E (Android)
 - **Patrol 테스트 이름에 쉼표(,) 금지.** Android Test Orchestrator가 쉼표를 구분자로 해석해서
   테스트가 0개로 집계되고 "성공"처럼 보인다.
 - `Total: 0`은 성공이 아니다. CI에서 실행 개수 0이면 실패 처리할 것.
+
+## 테스트 작성 게이트 (약한 모델용)
+
+`flutter-test-write` 스킬은 `.claude/skills/flutter-test-write/scripts/ftw.py` 가 통제한다.
+`check` 가 `PASS` 를 출력해야 작업이 끝난다. 스크립트가 막는 것:
+
+- 잠근 기대 동작 목록(`test_plans/<피처>.md`) 수정
+- `lib/` 에서 Key 추가 외의 변경 (손으로 넣은 변이를 되돌리지 않은 경우 포함)
+- `expect` 삭제, `skip`, `sleep`, 테스트 이름이 목록 문장과 다른 경우, 목록에 없는 테스트, 빠진 테스트
+- 목록의 따옴표 안 문구가 테스트 본문에 없는 경우
+- 등록하지 않은 실패 테스트, 버그 검출력 확인(`mutate`) 2번 미만, 다른 피처 테스트를 깨뜨린 경우
+
+훅(`.claude/settings.json`)은 작업 중에 목록과 `.test_work/` 편집을 차단하고, `PASS` 전에 끝내려 하면 3번까지 되돌려 보낸다.
+작업을 사람이 중단하려면: `FTW_HUMAN=1 python3 .claude/skills/flutter-test-write/scripts/ftw.py abort <피처>` (모델은 실행할 수 없다)
+

@@ -149,8 +149,8 @@ def parse_plan(f):
         bid, sentence, _ = m.groups()
         if bid in items:
             bad.append(f"  {no}행: {bid} 가 중복이다")
-        if "," in sentence:
-            bad.append(f"  {no}행: {bid} 문장에 쉼표(,)가 있다. 테스트 이름으로 쓰이므로 금지")
+        if sentence.startswith("E2E") and "," in sentence:
+            bad.append(f"  {no}행: {bid} E2E 문장에 쉼표(,)가 있다. Android 테스트 러너가 이름을 쉼표에서 자른다. 풀어 쓴다")
         if '"' in sentence:
             bad.append(f"  {no}행: {bid} 문장에 큰따옴표가 있다. 작은따옴표만 쓴다")
         if sentence.startswith("E2E") and re.search(r"['/#$]", sentence):
@@ -182,7 +182,7 @@ def parse_tests(path):
     return out
 
 
-def lint_tests(f, plan):
+def lint_tests(f, plan, suspects=()):
     problems = []
     seen = {}
     for path, is_e2e in ((f.widget, False), (f.e2e, True)):
@@ -207,8 +207,8 @@ def lint_tests(f, plan):
                 problems.append(f"{where}: {bid} 는 기대 동작 목록에 없다. 목록에 없는 테스트는 만들지 않는다")
             elif name != f"[{bid}] {plan[bid]}":
                 problems.append(f"{where}: 이름이 목록 문장과 다르다. `[{bid}] {plan[bid]}` 를 그대로 쓴다")
-            if "," in name:
-                problems.append(f"{where}: 이름에 쉼표 금지")
+            if is_e2e and "," in name:
+                problems.append(f"{where}: E2E 테스트 이름에 쉼표 금지")
             for tag in ("// Arrange", "// Act", "// Assert"):
                 if tag not in body:
                     problems.append(f"{where}: `{tag}` 주석이 없다")
@@ -218,9 +218,12 @@ def lint_tests(f, plan):
             # 긴 문구(안내·오류 메시지)는 그 테스트 본문에, 짧은 문구(버튼 이름 등)는 파일 어딘가에 있으면 된다.
             for literal in re.findall(r"'([^']+)'", plan.get(bid, "")):
                 scope = body if len(literal) >= 8 else src
-                if literal not in scope:
+                if literal not in scope and bid not in suspects:
                     problems.append(f"{where}: 목록의 문구 '{literal}' 가 테스트에 없다. "
-                                    "기대값은 목록 문구를 글자 그대로 쓴다")
+                                    "기대값은 목록 문구를 글자 그대로 쓴다.\n"
+                                    "      이 문구가 PRD의 화면 문구가 아니라 목록 작성자가 붙인 설명이라 화면에 나올 수 없으면, "
+                                    "억지로 넣지 말고 PRD 문구로 테스트를 쓴 뒤 사람이 판단하도록 등록한다: "
+                                    f"`ftw.py suspect {f.name} {bid} --expected \"목록 문구 '{literal}'\" --actual \"PRD의 실제 문구 ...\"`")
             is_e2e_item = plan.get(bid, "").startswith("E2E")
             if is_e2e_item != is_e2e:
                 problems.append(f"{where}: 'E2E'로 시작하는 항목만 patrol_test/ 에 둔다")
@@ -491,7 +494,7 @@ def cmd_check(a):
     # 3. 테스트 파일 규칙
     if not f.widget.exists():
         fails.append(f"{rel(f.widget)} 가 없다.")
-    fails += lint_tests(f, plan)
+    fails += lint_tests(f, plan, st.get("suspects", {}))
 
     # 4. 단언 삭제 여부
     counts = expect_counts(f)

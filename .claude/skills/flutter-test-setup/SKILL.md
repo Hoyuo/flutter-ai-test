@@ -107,8 +107,12 @@ iOS 함정:
 HTTP가 없는 프로젝트(Firebase 등)는 `backend` 인자와 4번 가드를 빼고 Fake repository들을 인자로 받는다. Assert는 Fake의 호출 기록(`auth.signInCalls`)으로 한다.
 
 ```dart
-Future<void> pumpApp({required FakeAuthRepository auth, required FakePostRepository posts}) async {
-  await pumpWidgetAndSettle(await bootstrap(authRepository: auth, postRepository: posts));
+// templates/test_kit.dart 의 `extension PumpApp on PatrolTester { ... }` 안에 둔다.
+// pumpWidgetAndSettle 은 PatrolTester 의 메서드다. extension 밖에서는 `$.pumpWidgetAndSettle(...)` 로 부른다.
+extension PumpApp on PatrolTester {
+  Future<void> pumpApp({required FakeAuthRepository auth, required FakePostRepository posts}) async {
+    await pumpWidgetAndSettle(await bootstrap(authRepository: auth, postRepository: posts));
+  }
 }
 ```
 
@@ -150,7 +154,7 @@ Future<void> pumpApp({required FakeAuthRepository auth, required FakePostReposit
 
 `templates/patrol_guard.sh`를 `tool/patrol_guard.sh`에 복사하고 `chmod +x` 한다.
 - 로그를 주면: `Total: 0`이거나 `Successful`이 `Total`과 다르면 실패.
-- 항상: 테스트 이름에 쉼표가 있으면 실패(작은따옴표, 큰따옴표, 이름이 다음 줄에 있는 경우 모두).
+- 항상: `patrol_test/` 의 테스트 이름에 쉼표가 있으면 실패(작은따옴표, 큰따옴표, 이름이 다음 줄에 있는 경우 모두).
 
 ```bash
 set -o pipefail; patrol test -d <device> 2>&1 | tee patrol.log && tool/patrol_guard.sh patrol.log

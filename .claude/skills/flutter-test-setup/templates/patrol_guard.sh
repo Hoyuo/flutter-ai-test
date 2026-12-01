@@ -25,7 +25,7 @@ fi
 
 # 작은따옴표 이름과 큰따옴표 이름, 이름이 다음 줄에 오는 경우 모두 잡는다.
 dirs=""
-for d in test patrol_test; do [ -d "$d" ] && dirs="$dirs $d"; done
+for d in patrol_test; do [ -d "$d" ] && dirs="$dirs $d"; done
 if [ -n "$dirs" ]; then
   # shellcheck disable=SC2086
   hits=$(find $dirs -name '*.dart' -print0 | xargs -0 perl -0777 -ne \

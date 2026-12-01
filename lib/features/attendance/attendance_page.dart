@@ -1,5 +1,7 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/auth_session.dart';
 import '../../di.dart';
 import '../../keys.dart';
 import 'attendance_repository.dart';
@@ -24,7 +26,16 @@ class _AttendancePageState extends State<AttendancePage> {
   }
 
   Future<void> _load() async {
-    final today = await _repo.today();
+    // 로그아웃했거나 토큰이 만료됐으면 화면이 곧 바뀐다. 서버를 다시 부르지 않는다.
+    if (!mounted || !getIt<AuthSession>().isSignedIn) return;
+    final AttendanceToday today;
+    try {
+      today = await _repo.today();
+    } on DioException catch (e) {
+      // 토큰 만료(401)는 인터셉터가 세션을 버려 로그인 화면으로 돌아간다.
+      if (e.response?.statusCode == 401) return;
+      rethrow;
+    }
     if (!mounted) return;
     setState(() {
       _today = today;
@@ -62,7 +73,16 @@ class _AttendancePageState extends State<AttendancePage> {
   Widget build(BuildContext context) {
     final today = _today;
     return Scaffold(
-      appBar: AppBar(title: const Text('출퇴근')),
+      appBar: AppBar(
+        title: const Text('출퇴근'),
+        actions: [
+          TextButton(
+            key: K.logoutButton,
+            onPressed: getIt<AuthSession>().signOut,
+            child: const Text('로그아웃'),
+          ),
+        ],
+      ),
       body: Center(
         child: today == null
             ? const CircularProgressIndicator(key: K.loading)
@@ -83,16 +103,17 @@ class _AttendancePageState extends State<AttendancePage> {
                     key: K.clockInButton,
                     onPressed:
                         !_busy && today.status == AttendanceStatus.beforeWork
-                            ? _clockIn
-                            : null,
+                        ? _clockIn
+                        : null,
                     child: const Text('출근하기'),
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton(
+                    key: K.clockOutButton,
                     onPressed:
-                        !_busy && today.status != AttendanceStatus.offWork
-                            ? _clockOut
-                            : null,
+                        !_busy && today.status == AttendanceStatus.working
+                        ? _clockOut
+                        : null,
                     child: const Text('퇴근하기'),
                   ),
                   if (_error != null) ...[

@@ -38,7 +38,29 @@ Dio와 같다. 생성된 `RestClient(dio)`에 넘기는 Dio에 어댑터를 끼�
 ## GraphQL
 
 `graphql`/`ferry`는 HTTP 링크가 `http.Client` 또는 Dio를 받는다. 해당 어댑터를 끼운다.
-엔드포인트가 `POST /graphql` 하나이므로 Fake 핸들러 안에서 `req.body['operationName']`으로 분기한다.
+
+```dart
+HttpLink(endpoint, httpClient: httpClient)   // httpClient가 null이면 운영 기본값
+```
+- `package:http`가 pubspec에 직접 없고 transitive면 `flutter pub add http`로 직접 의존성에 올린다(import lint).
+
+엔드포인트가 `POST /graphql` 하나다. 코어의 `graphqlOperations`로 operation 이름별로 나눈다.
+`graphql` 패키지는 `operationName`을 body에 안 넣을 때가 많다. 헬퍼가 `query` 문서의 `query Foo`/`mutation Foo`에서 이름을 읽는다.
+모르는 operation은 `undefinedCalls`에 남는다.
+
+```dart
+@override
+Map<String, FakeHandler> get routes => {
+  'POST /graphql': graphqlOperations({'Expenses': _list, 'CreateExpense': _create}),
+};
+// Assert: backend.calls('POST /graphql CreateExpense'), backend.last('POST /graphql CreateExpense').body
+```
+
+응답의 `data` 루트와 **모든 객체**에 `__typename`을 넣는다. 캐시(`GraphQLCache`)가 켜져 있으면 없을 때 `PartialDataException`이 난다.
+
+```dart
+FakeResponse.ok({'data': {'__typename': 'Query', 'expenses': [{'__typename': 'Expense', 'id': 'e-1', ...}]}})
+```
 구독(WebSocket)은 이 방식으로 안 된다: `non-http.md`.
 
 ## 새 전송 어댑터 (위에 없는 클라이언트)

@@ -31,7 +31,7 @@ MIN_DEEP_RATIO = 0.5  # 위젯 테스트 중 화면 밖(요청 기록, Fake 상�
 DEEP_ASSERT = re.compile(
     r"backend\.(calls|last|requests)\b"                       # 요청 횟수, 헤더, 바디
     r"|expect\(\s*\w*(api|Api|fake|Fake|repo|Repo|service|Service|sync|Sync)\w*\.\w+"  # Fake 상태 필드
-    r"|\.(calls|requests)\b")
+    r"|\.\w*Calls\b|\.(calls|last)\(|\.(calls|requests)\b")         # auth.signInCalls, api.calls(...), .last(...)
 
 PLAN_ITEM = re.compile(r"^- \[(B\d+)\] (.+?) \(출처: (.+)\)\s*$")
 TEST_DECL = re.compile(r"\bpatrol(?:Widget)?Test\(\s*(['\"])(.*?)(?<!\\)\1", re.S)
@@ -230,7 +230,9 @@ def lint_tests(f, plan):
         need = int(len(widget_tests) * MIN_DEEP_RATIO + 0.999) - (len(widget_tests) - len(shallow))
         problems.append(
             f"화면만 확인하는 테스트가 너무 많다. 아래 중 {need}개 이상에 화면 밖 검증을 추가한다: {', '.join(shallow)}\n"
-            "      예: expect(backend.calls('POST /path'), 1);  expect(backend.last('POST /path').body, {...});  expect(api.status, 'WORKING');\n"
+            "      인정되는 형태: `xxx.somethingCalls`(예: auth.signInCalls), `.calls(`, `.last(`, `.requests`,\n"
+            "      이름에 api/fake/repo/service/sync가 든 변수의 필드(예: expect(api.status, 'WORKING')).\n"
+            "      예: expect(backend.calls('POST /path'), 1);  expect(backend.last('POST /path').body, {...});  expect(auth.signInCalls, hasLength(1));\n"
             "      서버를 호출하는 동작이면 호출 횟수와 요청 내용을, 상태를 바꾸는 동작이면 Fake의 상태 필드를 확인한다.")
     for bid in plan:
         if bid not in seen:
@@ -245,6 +247,34 @@ def lint_tests(f, plan):
 def expect_counts(f):
     return {test_id(n): b.count("expect(") for p in (f.widget, f.e2e)
             for n, b in parse_tests(p) if test_id(n)}
+
+
+def assert_literals(f):
+    """{Bn: Assert 부분에 쓰인 문자열/숫자 리터럴(정렬)}. 기대값이 바뀌었는지 추적하는 데 쓴다."""
+    out = {}
+    for n, b in parse_tests(f.widget):
+        bid = test_id(n)
+        if bid:
+            part = b.split("// Assert", 1)[-1]
+            out[bid] = sorted(set(re.findall(r"'(?:[^'\\]|\\.)*'|\b\d+(?:\.\d+)?\b", part)))
+    return out
+
+
+def track_expectations(f, st, my_failing):
+    """실패할 때의 기대값을 기억해 두고, 그 테스트가 기대값이 바뀐 채 통과하면 보고서에 남긴다."""
+    lits = assert_literals(f)
+    seen = st.setdefault("failed_literals", {})
+    changed = []
+    for bid, now in lits.items():
+        if bid in my_failing:
+            seen.setdefault(bid, now)
+        elif bid in seen and seen[bid] != now:
+            gone = [x for x in seen[bid] if x not in now]
+            new = [x for x in now if x not in seen[bid]]
+            changed.append(f"{bid}: 실패한 뒤 기대값이 바뀌고 통과했다. 구현에 맞춰 고친 것이 아닌지 사람이 확인한다. "
+                           f"빠진 값 {', '.join(gone) or '없음'} / 새 값 {', '.join(new) or '없음'}")
+    f.save(st)
+    return changed
 
 
 # ---------- lib/ 변경 검사 ----------
@@ -366,7 +396,8 @@ def cmd_plan_lock(a):
         bad.append(f"  항목이 {len(items)}개다. 최소 {MIN_PLAN_ITEMS}개 필요")
     text = f.plan.read_text()
     if not re.search(r"실패|오류|에러|4\d\d|5\d\d", " ".join(items.values())):
-        bad.append("  에러 경로 항목이 없다. 실패(4xx, 5xx) 케이스를 최소 1개 넣는다")
+        bad.append("  에러 경로 항목이 없다. 실패(4xx, 5xx) 케이스를 최소 1개 넣는다.\n"
+                   "    에러 항목 문장에는 실패, 오류, 에러 중 한 단어(또는 400, 500 같은 상태 코드)를 넣는다")
     ids = list(items)
     if ids != [f"B{i}" for i in range(1, len(ids) + 1)]:
         bad.append("  번호는 B1부터 빠짐없이 순서대로 붙인다")
@@ -496,6 +527,7 @@ def cmd_check(a):
             "      허용되는 수정: 컴파일 오류, 셀렉터와 Key, 대기 방식(pump), Fake 응답 형식. 테스트 하나당 2번까지.\n"
             "      금지: 기대값 변경, expect 삭제, skip, 목록 수정, lib/ 로직 수정.\n"
             f"      2번 고쳐도 실패하면 구현이 목록과 다른 것이다: `ftw.py suspect {a.feature} <Bn> --expected \"...\" --actual \"...\"`")
+    notes += track_expectations(f, st, my_failing)
     stale = sorted(set(st["suspects"]) - my_failing)
     for bid in stale:
         notes.append(f"{bid} 는 의심으로 등록됐지만 지금은 통과한다.")
@@ -577,7 +609,7 @@ def finish(f, st, fails, notes, run):
         lines.append("- **경고: 절반 넘는 테스트가 '앱 버그 의심'이다. 테스트나 Fake가 틀렸을 가능성이 높다. 사람이 확인해야 한다.**")
     lines.append("- lib/ 변경: Key 추가만 있음(검사 통과)")
     for n in notes:
-        lines.append(f"- 참고: {n}")
+        lines.append(f"- 확인 필요: {n}" if "기대값이 바뀌고" in n else f"- 참고: {n}")
     f.report.write_text("\n".join(lines) + "\n")
     st["passed"] = True
     f.save(st)

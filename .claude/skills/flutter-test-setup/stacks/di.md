@@ -14,13 +14,37 @@ Future<void> configureDependencies({HttpClientAdapter? httpAdapter}) async {
 }
 ```
 키트: `await configureDependencies(httpAdapter: backend.dioAdapter);` 후 루트 위젯을 띄운다.
+`configureDependencies`가 동기이고 안에서 reset하지 않는 앱은 키트의 `pumpApp`에서 `await getIt.reset();`을 먼저 부른다.
 
 ## injectable
 
-생성된 `getIt.init()`을 부른 뒤, 클라이언트 등록만 테스트에서 덮어쓴다.
+전송 계층(또는 DB executor)을 `getIt.init()` **전에** 등록하고, 모듈이 등록돼 있을 때만 쓰게 한다.
+모듈 getter는 인자를 받을 수 없으므로 모듈 안에서 `getIt`을 읽는다.
 
-- 방법 A: `@Environment('test')` 모듈에 Fake 어댑터를 쓰는 Dio를 등록하고 `getIt.init(environment: 'test')`. 어댑터를 모듈에 넘길 방법(전역 변수나 사전 등록)이 필요하다.
-- 방법 B(단순): `await getIt.reset(); getIt.registerSingleton<HttpClientAdapter>(...)`처럼 어댑터를 먼저 등록하고, Dio 모듈이 `getIt.isRegistered<HttpClientAdapter>()`일 때만 끼우게 한다.
+```dart
+// injection.dart: nullable 인자로 주입 지점을 노출한다. null이면 운영 그대로.
+@InjectableInit()
+void configureDependencies({http.Client? httpClient, QueryExecutor? dbExecutor}) {
+  if (httpClient != null) getIt.registerSingleton<http.Client>(httpClient);
+  if (dbExecutor != null) getIt.registerSingleton<QueryExecutor>(dbExecutor);
+  getIt.init();
+}
+
+// app_module.dart
+@module
+abstract class AppModule {
+  @lazySingleton
+  GraphQLClient get client => GraphQLClient(
+        link: HttpLink(endpoint,
+            httpClient: getIt.isRegistered<http.Client>() ? getIt<http.Client>() : null),
+        cache: GraphQLCache(),
+      );
+}
+```
+- 미리 등록하는 타입은 `init()`이 등록하지 **않는** 타입(`http.Client`, `HttpClientAdapter`, `QueryExecutor`)이어야 한다. `init()`은 그런 등록을 건드리지 않는다. `init()`이 등록하는 타입(`GraphQLClient`, `Dio`)을 미리 등록하면 already registered로 죽는다.
+- 모듈이 `injection.dart`를 import하고 `injection.dart`가 생성 파일을 import하는 순환은 Dart에서 문제없다.
+- `configureDependencies`의 시그니처만 바꾸면 재생성은 필요 없다. 모듈 getter나 `@injectable` 클래스의 생성자 인자를 바꿨으면 `dart run build_runner build -d`로 다시 생성한다.
+- 키트: `await getIt.reset(); configureDependencies(httpClient: backend.httpClient);`
 
 ## Riverpod
 
@@ -58,6 +82,30 @@ class App extends StatelessWidget {
 키트: `pumpWidgetAndSettle(App(httpAdapter: backend.dioAdapter))`.
 
 완성된 Dio를 통째로 받게 하지 않는다. 인터셉터가 Dio와 함께 만들어지고 다른 객체(예: 401을 구독하는 AuthCubit)와 얽혀 있으면, 테스트가 그 조립을 복제해야 하고 운영과 어긋난다. `package:http`도 같다: Client만 받는다.
+
+### Repository/Service를 주입받는 경우 (Firebase 등 HTTP가 없는 앱)
+
+`bootstrap`이 Repository들을 nullable 인자로 받는다. 인자가 있으면 SDK 초기화를 건너뛰고 `Provider<T>.value`로 그대로 넣는다.
+
+```dart
+Future<Widget> bootstrap({AuthRepository? authRepository, PostRepository? postRepository}) async {
+  if (authRepository == null || postRepository == null) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  }
+  final auth = authRepository ?? FirebaseAuthRepository(FirebaseAuth.instance);
+  final posts = postRepository ?? FirestorePostRepository(FirebaseFirestore.instance);
+  return MultiProvider(
+    providers: [
+      Provider<AuthRepository>.value(value: auth),
+      Provider<PostRepository>.value(value: posts),
+    ],
+    child: const BoardApp(),
+  );
+}
+// main.dart: runApp(await bootstrap());
+// 키트:      await pumpWidgetAndSettle(await bootstrap(authRepository: auth, postRepository: posts));
+```
+테스트에서도 `bootstrap` 안에 실제 I/O(Hive 박스 열기 등)가 남으면 키트에서 `await tester.runAsync(() => bootstrap(...))`로 감싼다.
 
 Bloc은 위젯 트리가 사라질 때 닫히므로 테스트 간 격리는 자동이다. `HydratedBloc`을 쓰면 저장소를 테스트마다 초기화한다: `storage.md`.
 

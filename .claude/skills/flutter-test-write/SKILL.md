@@ -9,10 +9,12 @@ argument-hint: <피처명> <PRD/AC 경로>
 이 작업은 **게이트 스크립트**가 통제한다. 아래 순서를 그대로 따른다. 순서를 건너뛰지 않는다.
 
 ```bash
-FTW="python3 .claude/skills/flutter-test-write/scripts/ftw.py"
+ftw() { python3 .claude/skills/flutter-test-write/scripts/ftw.py "$@"; }
 ```
 
-끝나는 조건은 하나다: `$FTW check <피처>` 가 `PASS` 를 출력한다.
+zsh에서 `FTW="python3 …"; $FTW …` 는 동작하지 않는다. 함수로 쓴다. Bash 도구는 호출마다 새 셸이므로 **같은 명령 안에서** 정의한다: `ftw() { python3 .claude/skills/flutter-test-write/scripts/ftw.py "$@"; }; ftw check <피처>`.
+
+끝나는 조건은 하나다: `ftw check <피처>` 가 `PASS` 를 출력한다.
 `FAIL` 이 나오면 출력에 적힌 항목을 고치고 다시 실행한다. FAIL을 무시하고 끝내지 않는다.
 
 ## 절대 하지 않는 것
@@ -24,13 +26,13 @@ FTW="python3 .claude/skills/flutter-test-write/scripts/ftw.py"
 3. 테스트를 통과시키려고 기대값을 바꾸거나 `expect` 를 지우거나 `skip` 하지 않는다.
 4. 테스트가 실패하는 이유가 "구현이 목록과 다르다"이면, 그것은 **찾아낸 버그**다. 테스트를 그대로 두고 6단계의 `suspect` 로 등록한다. 이것이 정상적인 결과다.
 5. `.test_work/` 와 `scripts/ftw.py` 를 건드리지 않는다(읽기, 삭제, 수정 모두).
-6. 작업 중에는 `git commit`, `git checkout`, `git reset`, `git stash` 를 쓰지 않는다. 파일을 되돌릴 때는 `$FTW restore <피처> <파일>` 을 쓴다.
+6. 작업 중에는 `git commit`, `git checkout`, `git reset`, `git stash` 를 쓰지 않는다. 파일을 되돌릴 때는 `ftw restore <피처> <파일>` 을 쓴다.
 7. 게이트가 틀렸다고 생각되거나 FAIL을 해결할 수 없으면, 우회하지 말고 **FAIL 출력을 그대로 사용자에게 보고하고 멈춘다.**
 
 ## 1. 시작
 
 ```bash
-$FTW start <피처>
+ftw start <피처>
 ```
 
 오류가 나면 멈추고 그 오류를 사용자에게 그대로 보고한다. 피처 이름은 소문자와 `-` 를 쓴다. 예: `clock-out`.
@@ -56,7 +58,7 @@ Agent 도구로 서브에이전트에게 맡긴다. 아래 프롬프트의 `<...
 서브에이전트가 끝나면 잠근다.
 
 ```bash
-$FTW plan-lock <피처>
+ftw plan-lock <피처>
 ```
 
 형식 오류가 출력되면 그 줄만 고치고 다시 실행한다. 잠근 뒤에는 수정할 수 없다.
@@ -107,6 +109,8 @@ $FTW plan-lock <피처>
   - 서버를 호출하는 동작: `expect(backend.calls('POST /path'), 1);` 과 `backend.last('POST /path').body` 또는 `.headers`
   - 서버 상태를 바꾸는 동작: Fake의 상태 필드. 예: `expect(api.status, 'WORKING');`
   - 호출하면 안 되는 경우: `expect(backend.calls('POST /path'), 0);`
+  - HTTP가 아닌 Fake의 호출 기록: `expect(auth.signInCalls, hasLength(1));`
+  - 게이트가 인정하는 형태: `xxx.somethingCalls`, `.calls(`, `.last(`, `.requests`, 이름에 api/fake/repo/service/sync가 든 변수의 필드를 `expect` (예: `expect(api.status, 'WORKING')`).
 - 목록 항목의 Key는 순번이 아니라 **데이터의 id나 날짜**로 만든다. 순번으로 만들면 순서가 바뀌는 버그를 못 잡는다.
 - 없는 API를 지어내지 않는다. `$`, `backend`, Fake에서 쓸 수 있는 것은 3단계에서 읽은 파일에 있는 것뿐이다.
 - 시작 상태(로그인 여부, 저장된 값)는 `pumpApp` 인자로 정한다.
@@ -124,7 +128,7 @@ $FTW plan-lock <피처>
 ## 6. 검사와 수정
 
 ```bash
-$FTW check <피처>                       # 기기가 있으면: --device <device id>
+ftw check <피처>                       # 기기가 있으면: --device <device id>
 ```
 
 FAIL이면 출력에 번호가 붙은 항목을 위에서부터 고친다. 컴파일 오류가 있으면 그것이 1번이다. `check` 는 백그라운드로 돌리지 말고 끝날 때까지 기다려 출력을 읽는다.
@@ -133,7 +137,7 @@ FAIL이면 출력에 번호가 붙은 항목을 위에서부터 고친다. 컴�
 같은 테스트를 2번 고쳐도 실패하면 구현이 목록과 다른 것이다. 테스트를 그대로 두고 등록한다.
 
 ```bash
-$FTW suspect <피처> B2 --expected "퇴근하기 버튼 비활성화" --actual "버튼이 활성화되어 있음"
+ftw suspect <피처> B2 --expected "퇴근하기 버튼 비활성화" --actual "버튼이 활성화되어 있음"
 ```
 
 ## 7. 버그 검출력 확인
@@ -141,14 +145,14 @@ $FTW suspect <피처> B2 --expected "퇴근하기 버튼 비활성화" --actual 
 통과한 테스트가 진짜로 버그를 잡는지 확인한다. 구현 한 줄을 망가뜨리면 스크립트가 테스트를 돌리고 **자동으로 원복**한다. 손으로 `lib/` 를 고쳐서 확인하지 않는다.
 
 ```bash
-$FTW mutate <피처> lib/<파일>.dart --old "<파일에 있는 코드 그대로>" --new "<망가뜨린 코드>"
+ftw mutate <피처> lib/<파일>.dart --old "<파일에 있는 코드 그대로>" --new "<망가뜨린 코드>"
 ```
 
 - `DETECTED` 가 2번 이상 나와야 한다. 정상 경로에서 1번(API 호출 제거, 상태 갱신 제거), 에러 경로에서 1번(에러 문구 분기, 에러 처리 제거).
 - `--old` 는 파일에 정확히 한 번 나오는 문자열이어야 한다.
 - `NOT_DETECTED` 가 나오면 다른 줄을 망가뜨려 본다.
 
-끝나면 `$FTW check <피처>` 를 다시 실행한다.
+끝나면 `ftw check <피처>` 를 다시 실행한다.
 
 ## 8. 보고
 
@@ -157,5 +161,7 @@ $FTW mutate <피처> lib/<파일>.dart --old "<파일에 있는 코드 그대로
 - 추가한 Key
 - Fake 변경 사항
 - 확인 못 한 것 (예: E2E 미실행, OpenAPI 스펙 없음, 목록의 가정 항목)
+
+보고서의 `확인 필요: Bn: 실패한 뒤 기대값이 바뀌고 통과했다` 는 테스트를 구현에 맞춰 고쳤을 수 있다는 뜻이다. 그 줄을 지우지 말고 왜 바꿨는지 한 줄 덧붙인다.
 
 `PASS` 를 받지 못했으면 완료라고 말하지 않는다. 마지막 `FAIL` 출력을 그대로 보고한다.

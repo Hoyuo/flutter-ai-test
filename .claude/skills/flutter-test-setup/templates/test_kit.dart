@@ -17,6 +17,9 @@ extension PumpApp on PatrolTester {
   /// 계약 (stacks/di.md, stacks/storage.md 참고):
   /// 1. 테스트마다 새 의존성 그래프 2. 운영과 같은 루트 위젯
   /// 3. 시작 상태를 인자로 받음 4. 정의되지 않은 API 호출을 실패로 처리
+  ///
+  /// HTTP가 없는 프로젝트(Firebase 등): backend 인자와 undefinedCalls 가드를 지우고
+  /// Fake repository들을 인자로 받는다. 예: pumpApp({required FakeAuthRepository auth, required FakePostRepository posts})
   Future<void> pumpApp({
     required FakeBackend backend,
     // TODO(setup): 시작 상태 인자. 예: bool signedIn = true, Map<String, Object> prefs = const {}

@@ -26,9 +26,42 @@
 
 ## hive / isar / drift / sqflite
 
-- 위젯 테스트: 메모리 DB를 쓴다. drift는 `NativeDatabase.memory()`, sqflite는 `sqflite_common_ffi`의 `inMemoryDatabasePath`, isar/hive는 테스트마다 새 임시 디렉터리.
+DB를 여는 곳이 주입 가능해야 한다. `di.md`의 방식으로 DB 인스턴스(또는 executor)를 넘긴다.
+DB I/O는 진짜 비동기라 위젯 테스트의 가짜 시간에서 안 끝난다. 열기, 시드, 쓰기, close를 `tester.runAsync`로 감싼다.
+
+### hive / hive_ce
+
+`Hive.openBox<T>(이름, bytes: Uint8List(0))`는 디스크 없이 메모리 박스를 연다. `Hive.initFlutter()`도 필요 없다.
+같은 이름이면 열린 박스를 재사용하므로 테스트마다 이름을 다르게 한다. 앱은 박스(또는 박스를 감싼 클래스)를 주입받는다.
+
+```dart
+var _boxSeq = 0;
+// pumpApp 안
+final box = await tester.runAsync(() => Hive.openBox<String>('drafts_test_${_boxSeq++}', bytes: Uint8List(0)));
+addTearDown(() => tester.runAsync(box!.close));
+if (draft.isNotEmpty) await tester.runAsync(() => box!.putAll(draft));   // 시작 상태
+```
+
+### drift
+
+`QueryExecutor?`를 주입받는다. `NativeDatabase.memory()`는 호스트 위젯 테스트와 Android 기기 E2E 양쪽에서 동작을 확인했다.
+
+```dart
+// 앱
+AppDatabase([QueryExecutor? executor]) : super(executor ?? driftDatabase(name: 'app'));
+// 키트 (pumpApp 안)
+// ignore: invalid_use_of_visible_for_testing_member
+driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;   // 테스트마다 새 DB를 여는 것이 의도다
+final db = AppDatabase(NativeDatabase.memory());
+addTearDown(() => tester.runAsync(db.close));
+if (cached.isNotEmpty) await tester.runAsync(() => db.replaceExpenses(cached));  // 캐시 시드는 pumpApp 인자로 받는다
+```
+injectable이면 `di.md`처럼 `QueryExecutor`를 `init()` 전에 등록하고 DB 생성자가 `getIt.isRegistered<QueryExecutor>()`일 때 쓰게 한다.
+
+### isar / sqflite
+
+- 위젯 테스트: sqflite는 `sqflite_common_ffi`의 `inMemoryDatabasePath`, isar는 테스트마다 새 임시 디렉터리.
 - E2E: 실제 기기 저장소를 쓴다. Patrol의 `clearPackageData`가 **테스트 파일 간**에는 지워 주지만 같은 파일 안의 테스트 간에는 지우지 않는다. `pumpApp`에서 DB를 비우거나 테스트마다 다른 DB 이름을 쓴다.
-- DB를 여는 곳이 주입 가능해야 한다. `di.md`의 방식으로 DB 인스턴스(또는 경로)를 넘긴다.
 
 ## 격리 확인
 

@@ -9,6 +9,18 @@ Firebase, WebSocket, gRPC, 결제·지도·소셜 로그인 SDK는 Dart에서 �
 
 1. SDK를 직접 부르는 코드를 찾는다(`FirebaseAuth.instance`, `FirebaseFirestore.instance`, `WebSocketChannel.connect` 등). 위젯이나 Bloc에서 직접 부르면 먼저 Repository로 모은다.
 2. Repository에 인터페이스를 둔다. 메서드는 앱이 실제로 쓰는 것만.
+   - 입출력에 SDK 타입(`User`, `DocumentSnapshot`, `QuerySnapshot`, `Timestamp`)을 쓰지 않는다. 앱 모델(`AppUser`, `Post`, `DateTime`)로 바꾼다. Firebase `User`는 생성자가 없어 Fake가 만들 수 없다.
+   - 에러는 SDK 예외를 그대로 써도 된다. `FirebaseAuthException(code: 'invalid-credential')`은 Fake에서 던질 수 있다.
+   - 기존 구체 클래스 이름은 인터페이스가 가져가고 구현체를 `Firebase…`로 바꾼다. 호출부(`context.read<AuthRepository>()`)가 안 바뀐다.
+
+   ```dart
+   abstract class AuthRepository {          // 원래 구체 클래스 이름
+     AppUser? get currentUser;
+     Stream<AppUser?> authStateChanges();
+     Future<void> signIn({required String email, required String password});
+   }
+   class FirebaseAuthRepository implements AuthRepository { ... }   // 기존 코드, User → AppUser 변환
+   ```
 3. `test_support/fake_<domain>_repository.dart`에 Fake를 만든다. HTTP Fake와 **같은 규칙**을 따른다.
    - 상태는 필드. 쓰기가 필드를 바꾸면 읽기가 바뀐 값을 준다.
    - 케이스는 named constructor.
@@ -28,6 +40,14 @@ abstract class SyncService {
 // 테스트: FakeSyncService { void emit(SyncEvent e); }   ← 테스트가 서버 푸시를 흉내 낸다
 ```
 5. `runApp` 전의 SDK 초기화(`Firebase.initializeApp`)는 테스트에서 건너뛸 수 있게 `bootstrap`으로 묶는다. 위젯 테스트에는 네이티브가 없어서 초기화가 실패한다.
+   Firebase + provider 완성 예시(인자로 받은 Repository가 있으면 초기화 생략, `Provider<T>.value`): `di.md`의 "Repository/Service를 주입받는 경우".
+   실시간 목록은 Fake의 `emit`으로 서버 푸시를 흉내 낸다.
+
+   ```dart
+   void emit(List<Post> posts) { _posts..clear()..addAll(posts); _controller.add(posts); }
+   ```
+
+한계(보고에 적는다): 인터페이스 아래의 Firestore 쿼리(정렬, 필터), `serverTimestamp`, 보안 규칙, 구현체 안에서 SDK 에러 코드를 바꾸는 매핑은 테스트되지 않는다.
 
 ## 대안 (참고)
 

@@ -51,8 +51,10 @@ abstract class FakeApi {
 }
 
 /// 정의되지 않은 API가 호출됐을 때 던진다.
+/// 핸들러 안에서 던져도 된다(예: 모르는 GraphQL operation). 던지면 undefinedCalls에 남는다.
 class UndefinedFakeRoute extends StateError {
-  UndefinedFakeRoute(String route) : super('Fake 백엔드에 정의되지 않은 API: $route');
+  UndefinedFakeRoute(this.route) : super('Fake 백엔드에 정의되지 않은 API: $route');
+  final String route;
 }
 
 /// 전송 계층과 무관한 Fake 서버. 위젯 테스트와 Patrol E2E가 앱 프로세스 안에서 공유한다.
@@ -91,7 +93,13 @@ class FakeBackend {
       undefinedCalls.add(req.route);
       throw UndefinedFakeRoute(req.route);
     }
-    final res = handler(req);
+    final FakeResponse res;
+    try {
+      res = handler(req);
+    } on UndefinedFakeRoute catch (e) {
+      undefinedCalls.add(e.route);
+      rethrow;
+    }
     if (res.delay > Duration.zero) await Future<void>.delayed(res.delay);
     return res;
   }
@@ -126,6 +134,33 @@ class FakeBackend {
     return null;
   }
 }
+
+/// GraphQL 요청 body에서 operation 이름을 구한다.
+/// `operationName` 필드가 있으면 그것, 없으면 query 문서의 `query Foo` / `mutation Foo` 에서 읽는다.
+String? graphqlOperationName(Object? body) {
+  if (body is! Map) return null;
+  final explicit = body['operationName'];
+  if (explicit is String && explicit.isNotEmpty) return explicit;
+  return RegExp(r'\b(?:query|mutation|subscription)\s+(\w+)')
+      .firstMatch('${body['query']}')
+      ?.group(1);
+}
+
+/// GraphQL 엔드포인트 하나를 operation 이름별 핸들러로 나눈다. 모르는 operation은 undefinedCalls에 남는다.
+/// 매칭되면 route가 'POST /graphql Expenses' 가 되어 `backend.calls('POST /graphql Expenses')` 로 셀 수 있다.
+///
+/// ```dart
+/// Map<String, FakeHandler> get routes => {
+///   'POST /graphql': graphqlOperations({'Expenses': _list, 'CreateExpense': _create}),
+/// };
+/// ```
+FakeHandler graphqlOperations(Map<String, FakeHandler> operations) => (req) {
+      final name = graphqlOperationName(req.body);
+      final handler = operations[name];
+      if (handler == null) throw UndefinedFakeRoute('${req.route} $name');
+      req.route = '${req.route} $name';
+      return handler(req);
+    };
 
 /// 테스트용 고정 시계.
 class FakeClock {

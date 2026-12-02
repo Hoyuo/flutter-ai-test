@@ -1,5 +1,8 @@
 # attendance_app: Patrol + Fake 백엔드 테스트 스파이크
 
+> **설계가 바뀌었다(2026-12-02).** 기준은 [docs/DESIGN.md](docs/DESIGN.md): Patrol E2E 중심, 서버는 별도 jira-mock-server.
+> 아래 내용(위젯 테스트 중심, in-process Fake)은 옛 설계이고 아직 바꾸지 않았다.
+
 E2E/위젯 테스트를 unit test처럼 AAA(Arrange/Act/Assert)로 쓰기 위한 최소 구조.
 
 ## 구조

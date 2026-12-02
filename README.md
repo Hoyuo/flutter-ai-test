@@ -19,12 +19,6 @@ test_support/             위젯 테스트와 Patrol E2E가 공유하는 테스�
   test_kit.dart           $.pumpApp(backend:). 기본은 로그인된 상태, 로그인 화면부터는 signedIn: false
 test/                     위젯 테스트 (patrolWidgetTest, 에뮬레이터 불필요, 수 초)
 patrol_test/              Patrol E2E (patrolTest, 실기기/에뮬레이터)
-samples/                  스킬 검증용 미니 앱. 다른 스택에서 설치 스킬이 동작하는지 확인한 결과물
-  todo_http_riverpod/     http + Riverpod + shared_preferences
-  notes_retrofit_bloc/    Retrofit + Bloc + secure storage + WebSocket
-  board_firebase_provider/     Firebase Auth + Firestore + provider + hive_ce (인프라만 설치, 글 작성 피처에 실험용 버그 2개)
-  expense_graphql_injectable/  GraphQL + injectable + Cubit + drift (인프라만 설치, 경비 등록 피처에 실험용 버그 2개)
-  PLANTED.md              위 두 앱에 심어 둔 버그의 정답. 실험할 때는 빼고 복사한다
 ```
 
 ## 실행

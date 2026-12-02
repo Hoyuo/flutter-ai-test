@@ -48,3 +48,6 @@ app.*.map.json
 .widget_preview/
 patrol_test/test_bundle.dart
 .test_work/
+
+# 스킬 실험용 샘플 앱. 로컬에만 둔다
+samples/

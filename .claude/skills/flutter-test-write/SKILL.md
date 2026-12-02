@@ -129,6 +129,7 @@ void main() {
 - **테스트 절반 이상은 화면 밖도 확인한다:** 앱이 보낸 요청이나 서버 상태(`await mock.currentScenario()`). 게이트는 테스트 본문에 `mockRequests` 나 `mock.currentScenario(` 가 직접 있어야 센다. 도우미 함수로 감싸면 세지 않는다.
   - `mockRequests` 는 Dio `RequestOptions` 목록이다. 쓰는 필드: `.path`, `.method`, `.data`(본문), `.queryParameters`, `.headers`.
 - 기다릴 때는 `await $(...).waitUntilVisible();`. 네트워크 응답은 `pumpAndSettle` 보다 늦게 올 수 있다. `sleep`, `Future.delayed` 금지.
+- 스크롤 목록 아래쪽 위젯은 화면 밖이라 `waitUntilVisible` 이 "Found 1 widget" 인데도 시간 초과가 난다. `await $(K.addressField).scrollTo();` 로 먼저 화면에 올린다.
 - 시간이 지나야 하는 것(주기 조회의 다음 호출, 스낵바가 사라지기)은 `await $.pump(const Duration(seconds: 3));` 로 기다린 뒤 확인한다. `waitUntilGone` 은 없다.
 - 셀렉터는 `K.xxx`. 없으면 `lib/keys.dart` 에 상수를 추가하고 위젯에 `key: K.xxx` 를 붙인다. 목록 항목은 데이터 id로: `static Key orderItem(String id) => Key('order_item_$id');`
 - **현재 위치가 필요한 화면**(배달원 출근 등): `support/app.dart` 에 `FakeLocation` 이 있으면 `await pumpApp($, signedInAs: 'COURIER', location: FakeLocation(lat: 37.5665, lng: 126.978));` 처럼 위치를 정해 준다. 권한 거부는 `location: FakeLocation.denied()`. 그러면 요청 본문의 좌표를 그 값으로 확인할 수 있다. 에뮬레이터의 실제 위치 조회는 응답하지 않을 수 있으니 `location` 없이 쓰는 것은 권한 팝업 자체를 확인하는 테스트뿐이다. 위도와 경도는 서로 다른 값으로 둔다(뒤바뀜을 잡으려고).
@@ -179,7 +180,7 @@ ftw mutate <티켓> lib/<파일>.dart --old "<파일에 있는 코드 그대로>
 
 ## 8. 보고
 
-`check` 가 `PASS` 와 함께 출력한 보고서를 **고치지 말고 그대로** 전달하고, 아래를 덧붙인다.
+`check` 가 `PASS` 와 함께 출력한 보고서를 **고치지 말고 그대로** 전달하고, 아래를 덧붙인다. `PASS` 는 테스트 작업이 규칙대로 끝났다는 뜻이다. 앱 버그 의심이 있으면 첫 줄에 그 수가 나온다. 사용자에게 "앱에 버그가 있다"는 것을 먼저 말한다.
 
 - 추가한 Key
 - 만든 목 파일과 시나리오

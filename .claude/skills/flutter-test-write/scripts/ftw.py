@@ -805,8 +805,11 @@ def finish(f, st, fails, notes, res):
         sys.exit(1)
     plan, bad, r = res["plan"], res["failing"], res["r"]
     muts = mutations(f)
+    # PASS 는 "테스트 작업이 규칙대로 끝났다"는 뜻이다. 앱에 버그가 없다는 뜻이 아니므로 첫 줄에 드러낸다.
+    verdict = (f"앱 버그 의심 {len(bad)}건 ({', '.join(bad)}). 앱을 고쳐야 한다" if bad
+               else "앱 버그 의심 없음")
     lines = [
-        f"## {f.name} 테스트 결과", "",
+        f"## {f.name} 테스트 결과: {verdict}", "",
         f"(이 보고서는 ftw.py {FTW_VERSION} 가 생성했다. 숫자를 고쳐 쓰지 않는다.)", "",
         f"- 기대 동작: {len(plan)}개 ({rel(f.plan)})",
         f"- Patrol E2E ({res['device']}): Total {r['total']}, 성공 {r['ok']}",
@@ -840,7 +843,7 @@ def finish(f, st, fails, notes, res):
     f.save(st)
     if ACTIVE.exists():
         ACTIVE.unlink()
-    print("PASS\n")
+    print(f"PASS (테스트 작업 완료. {verdict})\n")
     print("\n".join(lines))
     print("\n위 보고서를 그대로 사용자에게 전달하고, 추가한 Key, 목 파일, 확인 못 한 것을 덧붙인다.")
 

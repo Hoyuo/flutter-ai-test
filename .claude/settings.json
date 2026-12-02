@@ -22,6 +22,17 @@
           }
         ]
       }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/skills/flutter-test-write/scripts/ftw.py\" hook-stop",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

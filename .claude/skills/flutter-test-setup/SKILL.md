@@ -93,6 +93,14 @@ patrol:
 - iOS 시뮬레이터는 `127.0.0.1` 이 Mac 이라서 주소 설정이 따로 필요 없다. iOS 실기기는 지원하지 않는다.
 
 **analysis_options.yaml** 의 `analyzer: exclude:` 에 `patrol_test/test_bundle.dart`. `.gitignore` 에도 같은 줄과 `.test_work/`.
+**여러 티켓을 동시에 돌릴 때 (선택).** 티켓 하나는 기기 실행이 90% 넘는 시간을 쓴다. Android 에뮬레이터를 여러 대 켜 두면 작성 게이트(`--device auto`)가 비어 있는 것을 골라 쓴다. M1 Max(메모리 64GB, 10코어)에서 3대가 가장 효율적이었다(처리량 약 2.5배, 4대는 6%만 더 빠름). 에뮬레이터 메모리는 4GB로 둔다(2GB에서는 테스트 서비스가 죽었다).
+```bash
+AM=~/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager
+echo no | $AM create avd -n ftw_2 -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_6
+sed -i '' 's/^hw.ramSize=.*/hw.ramSize=4096/' ~/.android/avd/ftw_2.avd/config.ini
+~/Library/Android/sdk/emulator/emulator -avd ftw_2 -port 5556 -no-window -no-audio -no-boot-anim -no-snapshot &
+```
+같은 AVD를 두 번 켤 수는 없다(`-read-only` 로 켠 경우만 된다). 대수만큼 AVD를 만든다. 이미지는 설치된 것(`ls ~/Library/Android/sdk/system-images`)을 쓴다.
 
 ## 3. 테스트 헬퍼와 공통 목
 

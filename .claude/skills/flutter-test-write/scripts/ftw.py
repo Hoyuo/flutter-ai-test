@@ -474,41 +474,67 @@ def mock_server_py():
         "`flutter pub get` 을 했는지 확인한다(또는 FTW_MOCK_SERVER=<server.py 경로>).")
 
 
+def connected_devices():
+    """켜져 있는 Android 기기와 부팅된 iOS 시뮬레이터."""
+    out = []
+    if shutil.which("adb"):
+        out += [l.split()[0] for l in run(["adb", "devices"]).stdout.splitlines()[1:] if l.strip().endswith("\tdevice")]
+    if shutil.which("xcrun"):
+        out += re.findall(r"\(([0-9A-F-]{36})\) \(Booted\)", run(["xcrun", "simctl", "list", "devices", "booted"]).stdout)
+    return out
+
+
 class DeviceLock:
-    """기기 하나에서 patrol 은 한 번에 하나만 돈다. 다른 세션의 실행과 겹치지 않게 기다린다."""
+    """기기 하나에서 patrol 은 한 번에 하나만 돈다. 다른 세션의 실행과 겹치지 않게 기다린다.
+    device 가 'auto' 면 켜져 있는 기기 중 비어 있는 하나를 잡는다. 잡은 기기는 self.device."""
 
     def __init__(self, device):
-        safe = re.sub(r"[^\w.-]", "_", device)
-        self.path = Path(tempfile.gettempdir()) / f"ftw-device-{safe}.lock"
+        self.auto = device == "auto"
+        self.device = device
+
+    @staticmethod
+    def path_of(device):
+        return Path(tempfile.gettempdir()) / f"ftw-device-{re.sub(r'[^\w.-]', '_', device)}.lock"
+
+    def try_take(self, device):
+        path = self.path_of(device)
+        try:
+            path.mkdir()
+        except FileExistsError:
+            try:
+                os.kill(int(read(path / "pid")), 0)
+                return False
+            except (OSError, ValueError):
+                shutil.rmtree(path, ignore_errors=True)  # 죽은 프로세스가 남긴 잠금
+                return self.try_take(device)
+        write(path / "pid", str(os.getpid()))
+        self.device, self.path = device, path
+        return True
 
     def __enter__(self):
         start = time.time()
         while True:
-            try:
-                self.path.mkdir()
-                write(self.path / "pid", str(os.getpid()))
+            candidates = connected_devices() if self.auto else [self.device]
+            if not candidates:
+                die("켜져 있는 기기가 없다(adb devices, xcrun simctl list devices booted). 에뮬레이터를 켠다.")
+            if any(self.try_take(d) for d in candidates):
                 return self
-            except FileExistsError:
-                try:
-                    os.kill(int(read(self.path / "pid")), 0)
-                except (OSError, ValueError):
-                    shutil.rmtree(self.path, ignore_errors=True)  # 죽은 프로세스가 남긴 잠금
-                    continue
-                if time.time() - start > LOCK_TIMEOUT:
-                    die(f"다른 실행이 이 기기를 {LOCK_TIMEOUT // 60}분 넘게 쓰고 있다: {self.path}")
-                if not getattr(self, "waiting", False):
-                    print("(다른 실행이 이 기기를 쓰고 있어 기다린다)", flush=True)
-                    self.waiting = True
-                time.sleep(15)
+            if time.time() - start > LOCK_TIMEOUT:
+                die(f"다른 실행이 기기({', '.join(candidates)})를 {LOCK_TIMEOUT // 60}분 넘게 쓰고 있다.")
+            if not getattr(self, "waiting", False):
+                print("(다른 실행이 기기를 모두 쓰고 있어 기다린다)", flush=True)
+                self.waiting = True
+            time.sleep(15)
 
     def __exit__(self, *_):
         shutil.rmtree(self.path, ignore_errors=True)
 
 
 def run_patrol(f, device, files):
-    """{"results": [(이름, 통과)], "total", "ok", "log", "server": [테스트별 서버 로그 줄]}"""
+    """{"results": [(이름, 통과)], "total", "ok", "log", "device", "server": [테스트별 서버 로그 줄]}"""
     server_log = f.dir / "server.log"
-    with DeviceLock(device):
+    with DeviceLock(device) as lock:
+        device = lock.device
         out = open(server_log, "w", encoding="utf-8")
         srv = subprocess.Popen([sys.executable, str(mock_server_py())], cwd=ROOT, stdout=out,
                                stderr=subprocess.STDOUT, start_new_session=True,
@@ -553,14 +579,15 @@ def run_patrol(f, device, files):
     segments = re.split(r"^reset: .*$", read(server_log), flags=re.M)[1:]
     write(f.dir / "patrol.log", log + ("\n\n# logcat AndroidRuntime\n" + "\n".join(crash) if crash else ""))
     return {"results": results, "total": int(total.group(1)) if total else 0,
-            "ok": int(good.group(1)) if good else 0, "log": log, "crash": crash,
+            "ok": int(good.group(1)) if good else 0, "log": log, "crash": crash, "device": device,
             "server": [[l.strip() for l in s.splitlines() if "->" in l or "scenario" in l] for s in segments]}
 
 
 def device_of(a, st):
     d = a.device or st.get("device") or os.environ.get("FTW_DEVICE")
     if not d:
-        die("기기가 필요하다. `--device <기기 id>` 를 준다(adb devices, xcrun simctl list devices booted).")
+        die("기기가 필요하다. `--device <기기 id>` 또는 비어 있는 기기를 고르는 `--device auto` 를 준다"
+            "(adb devices, xcrun simctl list devices booted).")
     return d
 
 
@@ -740,9 +767,20 @@ def cmd_check(a):
         return finish(f, st, fails, notes, None)
 
     device = device_of(a, st)
-    print(f"기기({device})에서 테스트를 돌리는 중(몇 분 걸린다)...", flush=True)
-    r = run_patrol(f, device, f.test_files())
     st["device"] = device
+    # 마지막 기기 실행 뒤 lib/, 테스트, 목이 그대로면(보통 mutate 뒤의 마지막 check) 기기에서 다시 돌리지 않는다
+    key = tree_hash([p for base in (ROOT / "lib", TESTS, MOCKS) if base.exists() for p in base.rglob("*")
+                     if p.is_file() and p.name not in ("test_bundle.dart", ".DS_Store")])
+    last = st.get("last_run") or {}
+    if not a.rerun and last.get("key") == key and last.get("total"):
+        print("(마지막 기기 실행 뒤 lib/, 테스트, 목이 바뀌지 않아 그 결과를 다시 쓴다. 기기에서 다시 돌리려면 --rerun)",
+              flush=True)
+        r = {**last, "log": read(f.dir / "check.log") if (f.dir / "check.log").exists() else ""}
+    else:
+        print(f"기기({'비어 있는 기기' if device == 'auto' else device})에서 테스트를 돌리는 중(몇 분 걸린다)...", flush=True)
+        r = run_patrol(f, device, f.test_files())
+        write(f.dir / "check.log", r["log"])
+        st["last_run"] = {"key": key, **{k: r[k] for k in ("results", "total", "ok", "crash", "device", "server")}}
     if r["total"] == 0:
         st["last_tests_hash"] = None
         f.save(st)
@@ -785,7 +823,7 @@ def cmd_check(a):
         fails.append(f"버그 검출력 확인이 부족하다. DETECTED가 {MIN_MUTATIONS}번 이상 필요하다(정상 경로 1번, 에러 경로 1번). "
                      "TOO_BROAD 는 세지 않는다.\n"
                      f"      `ftw.py mutate {a.ticket} lib/<파일> --old \"<원래 코드>\" --new \"<망가뜨린 코드>\" --device {device}`")
-    return finish(f, st, fails, notes, {"plan": plan, "failing": failing, "r": r, "device": device, "by_id": by_id})
+    return finish(f, st, fails, notes, {"plan": plan, "failing": failing, "r": r, "device": r["device"], "by_id": by_id})
 
 
 def crash_note(r):
@@ -960,7 +998,7 @@ def cmd_hook_stop(_):
 COMMANDS = {  # 이름: (함수, 위치 인자, 옵션 인자, 필수 옵션)
     "start": (cmd_start, ["ticket"], [], []),
     "plan-lock": (cmd_plan_lock, ["ticket"], [], []),
-    "check": (cmd_check, ["ticket"], ["--device"], []),
+    "check": (cmd_check, ["ticket"], ["--device", "--rerun"], []),
     "mutate": (cmd_mutate, ["ticket", "file"], ["--device"], ["--old", "--new"]),
     "suspect": (cmd_suspect, ["ticket", "id"], [], ["--expected", "--actual"]),
     "restore": (cmd_restore, ["ticket", "file"], [], []),
@@ -981,7 +1019,10 @@ def main():
         for x in pos:
             s.add_argument(x)
         for x in opt + req:
-            s.add_argument(x, required=x in req)
+            if x == "--rerun":
+                s.add_argument(x, action="store_true")
+            else:
+                s.add_argument(x, required=x in req)
         s.set_defaults(fn=fn)
     a = p.parse_args()
     if a.cmd in ("hook-pre", "hook-stop"):

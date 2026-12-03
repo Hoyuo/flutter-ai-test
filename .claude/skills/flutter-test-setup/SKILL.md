@@ -110,11 +110,14 @@ patrol:
 **iOS** (macOS + Xcode)
 1. `flutter build ios --config-only --no-codesign`
 2. 프로젝트 루트에서 `ruby .claude/skills/flutter-test-setup/templates/add_ios_ui_test_target.rb <bundle id>`. bundle id는 `ios/Runner.xcodeproj/project.pbxproj` 의 `PRODUCT_BUNDLE_IDENTIFIER` 다(Android applicationId와 다를 수 있다. 예: `com.example.foodDelivery`).
-3. CocoaPods 프로젝트만 `cd ios && pod install`
-4. 확인: `xcodebuild -list -project ios/Runner.xcodeproj` 에 `RunnerUITests`
+3. CocoaPods 프로젝트(`ios/Podfile` 이 있음)만 `cd ios && pod install`. Swift Package Manager 프로젝트(Podfile 없음)는 2번 스크립트가 플러그인 패키지를 `RunnerUITests` 에 연결하므로 할 일이 없다.
+4. `pubspec.yaml` 의 `patrol:` 에 `ios: bundle_id: <bundle id>` 가 있는지 본다(Android만 설치했던 앱은 빠져 있다).
+5. 확인: `xcodebuild -list -project ios/Runner.xcodeproj` 에 `RunnerUITests`
+- 2번 스크립트는 기존 `RunnerTests` 의 병렬 실행(`parallelizable`)을 끈다. 1번이 만드는 `ios/**/xcshareddata/swiftpm/` 는 Xcode가 만드는 패키지 상태 파일이다. 커밋할지는 앱의 기존 규칙을 따른다(테스트에는 필요 없다).
 - iOS 시뮬레이터는 `127.0.0.1` 이 Mac 이라서 주소 설정이 따로 필요 없다. iOS 실기기는 지원하지 않는다.
 
 **analysis_options.yaml** 의 `analyzer: exclude:` 에 `patrol_test/test_bundle.dart`. `.gitignore` 에도 같은 줄과 `.test_work/`.
+
 **여러 티켓을 동시에 돌릴 때 (선택).** 티켓 하나는 기기 실행이 90% 넘는 시간을 쓴다. Android 에뮬레이터를 여러 대 켜 두면 작성 게이트(`--device auto`)가 비어 있는 것을 골라 쓴다. M1 Max(메모리 64GB, 10코어)에서 3대가 가장 효율적이었다(처리량 약 2.5배, 4대는 6%만 더 빠름). 에뮬레이터 메모리는 4GB로 둔다(2GB에서는 테스트 서비스가 죽었다).
 ```bash
 AM=~/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager

@@ -476,13 +476,15 @@ def mock_server_py():
 
 
 def connected_devices():
-    """켜져 있는 Android 기기와 부팅된 iOS 시뮬레이터."""
-    out = []
+    """--device auto 후보. 켜져 있는 Android 기기, 없으면 부팅된 iOS 시뮬레이터.
+    한 티켓의 check 와 mutate 가 서로 다른 플랫폼에서 돌면 결과를 비교할 수 없어서 섞지 않는다."""
     if shutil.which("adb"):
-        out += [l.split()[0] for l in run(["adb", "devices"]).stdout.splitlines()[1:] if l.strip().endswith("\tdevice")]
+        android = [l.split()[0] for l in run(["adb", "devices"]).stdout.splitlines()[1:] if l.strip().endswith("\tdevice")]
+        if android:
+            return android
     if shutil.which("xcrun"):
-        out += re.findall(r"\(([0-9A-F-]{36})\) \(Booted\)", run(["xcrun", "simctl", "list", "devices", "booted"]).stdout)
-    return out
+        return re.findall(r"\(([0-9A-F-]{36})\) \(Booted\)", run(["xcrun", "simctl", "list", "devices", "booted"]).stdout)
+    return []
 
 
 class DeviceLock:

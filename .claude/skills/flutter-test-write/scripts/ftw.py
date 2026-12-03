@@ -41,6 +41,8 @@ WORK = ROOT / ".test_work"
 ACTIVE = WORK / "ACTIVE"
 TESTS = ROOT / "patrol_test"
 MOCKS = ROOT / "e2e" / "mocks"
+# .test_work/ 가 통째로 지워져도 작업 기록이 남게 프로젝트 밖에 사본을 둔다(훅은 경로를 조립한 rm 을 다 막지 못한다).
+MIRROR = Path(tempfile.gettempdir()) / "ftw-state" / hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
 MAX_STOP_BLOCKS = 3
 MIN_PLAN_ITEMS = 5
 MIN_MUTATIONS = 2
@@ -143,7 +145,15 @@ class Feature:
         self.mut_backup = self.dir / "mutation_backup.json"
         self.report = self.dir / "report.md"
 
+    def recover(self):
+        """프로젝트 안의 기록이 지워졌으면 프로젝트 밖 사본에서 되살린다."""
+        src = MIRROR / self.name
+        if not self.state_file.exists() and (src / "state.json").exists():
+            shutil.copytree(src, self.dir, dirs_exist_ok=True)
+            print(f"(.test_work/{self.name} 가 지워져 있어 마지막 기록으로 되살렸다. 지우지 않는다)", file=sys.stderr)
+
     def load(self):
+        self.recover()
         if not self.state_file.exists():
             die(f"먼저 `ftw.py start {self.name}` 을 실행한다.")
         return json.loads(read(self.state_file))
@@ -151,6 +161,9 @@ class Feature:
     def save(self, st):
         self.dir.mkdir(parents=True, exist_ok=True)
         write(self.state_file, json.dumps(st, ensure_ascii=False, indent=2))
+        dst = MIRROR / self.name
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(self.dir, dst, ignore=shutil.ignore_patterns("*.log"))
 
     def test_files(self):
         return sorted(self.tests.rglob("*_test.dart")) if self.tests.exists() else []
@@ -606,6 +619,7 @@ def cmd_start(a):
         die(f"{rel(support)} 가 없거나 TODO(setup)이 남아 있다. 설치가 끝나지 않았다. 멈추고 사용자에게 flutter-test-setup을 요청한다.")
     if ACTIVE.exists() and read(ACTIVE).strip() != a.ticket:
         die(f"다른 티켓({read(ACTIVE).strip()})이 진행 중이다. 그것을 먼저 끝낸다.")
+    f.recover()
     if f.state_file.exists():
         st = f.load()
         if not st.get("passed"):
@@ -933,10 +947,12 @@ def active_feature():
     """ACTIVE 또는 끝나지 않은 상태 파일로 진행 중인 티켓을 찾는다(ACTIVE 만 지워서는 꺼지지 않게)."""
     names = [read(ACTIVE).strip()] if ACTIVE.exists() else []
     names += [p.parent.name for p in WORK.glob("*/state.json")] if WORK.exists() else []
+    names += [p.parent.name for p in MIRROR.glob("*/state.json")] if MIRROR.exists() else []
     for n in names:
         if not TICKET_RE.fullmatch(n):
             continue
         f = Feature(n)
+        f.recover()
         if f.state_file.exists():
             st = json.loads(read(f.state_file))
             if not st.get("passed") and not st.get("blocked") and not st.get("aborted"):

@@ -83,7 +83,7 @@ Future<void> configureDependencies({
       path: packages/mock_server_flutter
 ```
 
-그 저장소에 `packages/` 가 아직 올라가 있지 않으면 `flutter pub get` 이 실패한다. 그때는 멈추고 사용자에게 알린다(로컬 확인만 할 때는 `path:` 로 그 폴더를 가리켜도 된다).
+`flutter pub get` 이 이 git 의존성을 받지 못하면(권한, 네트워크) 멈추고 사용자에게 알린다. 2026-12-03 기준 v0.3.0(`e4cbf77`)으로 확인했다.
 
 ```yaml
 patrol:

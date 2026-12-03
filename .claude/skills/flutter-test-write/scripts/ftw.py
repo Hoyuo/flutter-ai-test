@@ -352,7 +352,8 @@ def lint_tests(f, plan, failing_suspects=()):
     if total and request_checked < total * MIN_REQUEST_RATIO:
         need = int(total * MIN_REQUEST_RATIO + 0.999) - request_checked
         problems.append(
-            f"화면만 확인하는 테스트가 너무 많다. {need}개 이상에 화면 밖 검증을 더한다"
+            f"화면만 확인하는 테스트가 너무 많다(화면 밖 검증 {request_checked}/{total}개, {request_checked + need}개 이상 필요). "
+            f"{need}개에 더한다"
             "(테스트 본문에 직접 쓴 것만 센다. 도우미 함수 안의 것은 세지 않는다):\n"
             "      앱이 보낸 요청: expect(mockRequests.where((r) => r.path == '/orders'), hasLength(1));\n"
             "      요청 본문: expect(mockRequests.last.data, {'prepMinutes': 20});\n"
@@ -568,7 +569,10 @@ def run_patrol(f, device, files):
                     if "FATAL EXCEPTION" in line:
                         crash += [x.split(": ", 1)[-1].strip() for x in lc[i:i + 4]]
         finally:
-            os.killpg(srv.pid, signal.SIGTERM)
+            try:
+                os.killpg(srv.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):  # 이미 끝난 서버
+                srv.kill()
             out.close()
             if android:
                 run(["adb", "-s", device, "reverse", "--remove", f"tcp:{port}"])
@@ -806,7 +810,7 @@ def cmd_check(a):
         served = []
         for b in unregistered:
             served.append(f"{b} 에 응답한 목:\n        " + ("\n        ".join(by_id[b][0][1]) or
-                          "(없음: 앱이 서버에 요청하기 전에 실패했다. 목보다 화면 흐름, 권한 팝업, 대기를 먼저 본다)"))
+                          "(없음: 앱이 서버에 요청하기 전에 실패했다. 목보다 화면 흐름, 권한 팝업, 대기, 요청 헤더(토큰에 한글이 있으면 Dio가 보내지 않는다)를 먼저 본다)"))
         errs = "\n      ".join(l for l in r["log"].splitlines()
                                if re.search(r"Expected|Actual|Which|Exception|TestFailure|Failure|not found", l))[-2500:]
         fails.append(

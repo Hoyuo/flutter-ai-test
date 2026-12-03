@@ -45,7 +45,29 @@ Future<void> configureDependencies({
 ```
 
 - `getIt.reset()` 처럼 **다시 불러도 새 상태로 시작**해야 한다. 테스트마다 부른다.
-- 다른 DI(Riverpod, Bloc, injectable)도 같다. 앱 시작 함수가 `baseUrl` 과 `interceptors` 를 받아 Dio에 넘기면 된다.
+- Bloc, injectable 도 같다. 앱 시작 함수가 `baseUrl` 과 `interceptors` 를 받아 Dio에 넘기면 된다.
+- **Riverpod**(Dio를 provider 안에서 만드는 앱): 시작 함수 대신 provider 두 개를 두고 Dio provider가 읽게 한다. 테스트는 `ProviderScope` 의 `overrides` 로 값을 넣는다(3단계).
+  ```dart
+  // lib/api.dart (예)
+  final apiBaseUrlProvider = Provider<String>((ref) => _baseUrl);                 // 기본값 = 운영 주소
+  final extraInterceptorsProvider = Provider<List<Interceptor>>((ref) => const []);
+  final dioProvider = Provider<Dio>((ref) {
+    final dio = Dio(BaseOptions(baseUrl: ref.watch(apiBaseUrlProvider)));
+    dio.interceptors.addAll(ref.watch(extraInterceptorsProvider));               // 앱 인터셉터보다 앞
+    // ... 앱 인터셉터 그대로
+    return dio;
+  });
+  ```
+- **현재 위치를 쓰는 앱**(0단계 표): `Geolocator` 를 화면이나 상태 클래스에서 바로 부르면, 그 호출을 아래 모양의 클래스로 옮기고 DI(get_it 등록 또는 Riverpod provider)로 얻게 한다. 로직은 그대로 옮긴다(동작 보존). 3단계의 `FakeLocation` 이 이 클래스를 상속한다.
+  ```dart
+  class LocationService {
+    const LocationService();
+    /// 권한을 확인하고 정하지 않았으면 요청한다. 허용이면 true.
+    Future<bool> ensurePermission() async { /* 앱에 있던 checkPermission/requestPermission 로직 */ }
+    Future<Position> currentPosition() => Geolocator.getCurrentPosition();
+  }
+  final locationServiceProvider = Provider<LocationService>((ref) => const LocationService()); // Riverpod
+  ```
 - 앱 코드는 이 주입 지점 외에 바꾸지 않는다.
 
 ## 2. 패키지와 네이티브 설정
@@ -113,6 +135,21 @@ sed -i '' 's/^hw.ramSize=.*/hw.ramSize=4096/' ~/.android/avd/ftw_2.avd/config.in
       await getIt<AuthStorage>().save(accessToken: 'token-${signedInAs.toLowerCase()}', role: signedInAs, name: name);
     }
     ```
+    - **토큰은 ASCII로 만든다.** 토큰은 `Authorization` 헤더에 들어가고, Dio는 헤더에 한글이 있으면 요청을 보내지 않고 실패한다(목 서버에는 아무것도 오지 않는다). 화면에 보일 이름(`김미나`)과 토큰(`token-test`)은 따로 둔다.
+    - 앱의 저장 함수가 있으면 그것을 부른다. 없어서 저장 키(`'accessToken'`)를 직접 쓰면, 그 키를 앱 어디서 가져왔는지 주석에 적는다(앱 쪽 키가 바뀌면 조용히 깨진다).
+  - **Riverpod 앱:** 1단계 provider 를 `ProviderScope` 의 `overrides` 로 바꾼다. 테스트마다 `key: UniqueKey()` 를 줘야 상태가 새로 만들어진다(`getIt.reset()` 에 해당).
+    ```dart
+    await $.pumpWidgetAndSettle(ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        prefsProvider.overrideWithValue(prefs),                       // main() 이 덮어쓰던 것은 그대로
+        apiBaseUrlProvider.overrideWithValue(mockBaseUrl.toString()),
+        extraInterceptorsProvider.overrideWithValue([mockInterceptor()]),
+        if (location != null) locationServiceProvider.overrideWithValue(location),
+      ],
+      child: const App(),                                             // main() 과 같은 루트 위젯
+    ));
+    ```
   - 현재 위치를 쓰는 앱만: 같은 파일에 위치 서비스를 상속한 `FakeLocation` 을 만들고 `pumpApp` 에 `LocationService? location` 인자를 둔다. 서버를 목 서버로 바꾸듯 위치도 테스트가 정한다.
     ```dart
     class FakeLocation extends LocationService {
@@ -127,11 +164,12 @@ sed -i '' 's/^hw.ramSize=.*/hw.ramSize=4096/' ~/.android/avd/ftw_2.avd/config.in
           timestamp: DateTime(2026, 1, 1), accuracy: 1, altitude: 0, altitudeAccuracy: 0,
           heading: 0, headingAccuracy: 0, speed: 0, speedAccuracy: 0);
     }
-    // pumpApp 안, 1단계 함수를 부른 뒤:
+    // get_it: pumpApp 안, 1단계 함수를 부른 뒤
     if (location != null) {
       getIt.unregister<LocationService>();
       getIt.registerSingleton<LocationService>(location);
     }
+    // Riverpod: 위 ProviderScope overrides 의 locationServiceProvider.overrideWithValue(location)
     ```
     `location` 을 안 주면 실제 위치 서비스를 쓴다(권한 팝업 자체를 확인하는 테스트용).
 - 위젯 Key 상수 파일 `lib/keys.dart` (`abstract final class K`)가 없으면 만든다. 기존 인라인 `Key('...')` 는 같은 문자열로 상수를 만든다.
@@ -154,6 +192,8 @@ sed -i '' 's/^hw.ramSize=.*/hw.ramSize=4096/' ~/.android/avd/ftw_2.avd/config.in
 ## 가정 / 모호한 점
 - 설치 증명용 목록이다. PRD 없음.
 ```
+
+로그인 화면이 첫 화면인 앱은 이렇게 바꾼다: B1 로그인하면 홈 제목, B2 500이면 오류 문구, B3 로그인 요청이 1번 가고 본문 값 확인, B4 401이면 오류 문구, B5 칸이 비면 버튼 비활성. 시나리오 폴더 이름(`server-error`, `unauthorized` 등)은 자유다.
 
 게이트가 목록에 요구하는 것: 항목 5개 이상, B1부터 빈 번호 없이, 에러 항목 1개 이상(문장에 실패, 오류, 에러 또는 4xx·5xx 상태 코드), 파일 끝 `## 가정 / 모호한 점` 절. 문장에 큰따옴표와 `\` 는 쓰지 않는다. `<...>` 는 앱의 실제 문구로 바꾼다(남아 있으면 잠기지 않는다). 문장 하나는 한글 50자 안팎까지(넘으면 `plan-lock` 이 몇 자 줄일지 알려 준다).
 

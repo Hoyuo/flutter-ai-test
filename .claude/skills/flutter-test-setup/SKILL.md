@@ -15,8 +15,8 @@ grep으로 확인하고 사용자에게 한 번에 보고한다.
 
 | 항목 | 찾는 방법 | 안 되면 |
 |---|---|---|
-| HTTP 클라이언트 | pubspec의 `dio`, `retrofit`, `http`, `chopper`, `graphql`. `Dio(` 를 만드는 곳 전부 | Dio(Retrofit 포함)면 그대로 된다. `package:http` 는 jira-mock-server README의 래퍼 방식. 그 외는 멈추고 보고 |
-| Dio를 만드는 곳과 DI | `get_it`, `injectable`, `riverpod`, `provider`, `bloc`. 앱 시작 때 Dio를 만드는 함수 | 전역 변수로 바로 만들면 1단계에서 함수로 뺀다 |
+| HTTP 클라이언트 | pubspec의 `dio`, `retrofit`, `http`, `chopper`, `graphql`. `Dio(` 를 만드는 곳 전부 | Dio(Retrofit 포함)면 그대로 된다. `package:http` 는 `templates/mock_http_client.dart`(1단계, 3단계). 그 외는 멈추고 보고 |
+| Dio를 만드는 곳과 DI | `get_it`, `injectable`, `riverpod`, `provider`, `bloc`. 앱 시작 때 Dio를 만드는 함수 | 전역 변수나 `main()` 안에서 바로 만들면 1단계에서 함수로 뺀다 |
 | 시작 상태 저장소 | `shared_preferences`, `flutter_secure_storage`, `hive`. 앱 시작 때 읽는 토큰, 역할 | 3단계 `pumpApp` 에서 지운다 |
 | 실시간 연결 | `web_socket_channel`, `socket_io`, Firebase | 목 서버는 HTTP만 다룬다. 그 화면은 E2E 대상이 아니라고 보고 |
 | 기기 권한 | `geolocator`, `permission_handler`, `image_picker` | 권한 팝업은 Patrol 네이티브 조작으로 된다(작성 스킬) |
@@ -45,7 +45,25 @@ Future<void> configureDependencies({
 ```
 
 - `getIt.reset()` 처럼 **다시 불러도 새 상태로 시작**해야 한다. 테스트마다 부른다.
-- Bloc, injectable 도 같다. 앱 시작 함수가 `baseUrl` 과 `interceptors` 를 받아 Dio에 넘기면 된다.
+- injectable 도 같다. 앱 시작 함수가 `baseUrl` 과 `interceptors` 를 받아 Dio에 넘기면 된다.
+- **DI 컨테이너 없이 `main()` 에서 만들어 `RepositoryProvider`/`BlocProvider` 로 넘기는 앱**(Bloc 등): `main()` 본문을 루트 위젯을 돌려주는 함수로 옮기고 `main()` 은 `runApp(await buildApp())` 만 한다. 함수가 매번 새 객체를 만들므로 따로 초기화할 것이 없다.
+  ```dart
+  // lib/bootstrap.dart (예)
+  Future<Widget> buildApp({String? baseUrl, List<Interceptor> interceptors = const [],
+                           LocationService location = const LocationService()}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final session = SessionCubit(prefs);
+    final dio = Dio(BaseOptions(baseUrl: baseUrl ?? _baseUrl))
+      ..interceptors.addAll(interceptors)      // 앱 인터셉터보다 앞
+      ..interceptors.add(/* 앱 인터셉터 그대로 */);
+    return MultiRepositoryProvider(
+      providers: [RepositoryProvider(create: (_) => CafeApi(dio)), RepositoryProvider.value(value: location)],
+      child: BlocProvider.value(value: session, child: const App()),
+    );
+  }
+  // pumpApp: prefs.clear() 와 시작 상태를 넣은 뒤
+  //          await $.pumpWidgetAndSettle(await buildApp(baseUrl: mockBaseUrl.toString(), interceptors: [mockInterceptor()], ...))
+  ```
 - **Riverpod**(Dio를 provider 안에서 만드는 앱): 시작 함수 대신 provider 두 개를 두고 Dio provider가 읽게 한다. 테스트는 `ProviderScope` 의 `overrides` 로 값을 넣는다(3단계).
   ```dart
   // lib/api.dart (예)
@@ -57,6 +75,13 @@ Future<void> configureDependencies({
     // ... 앱 인터셉터 그대로
     return dio;
   });
+  ```
+- **`package:http` 앱**: 서버 주소와 `http.Client` 를 바꿀 수 있게 한다(Riverpod이면 provider 두 개, get_it이면 시작 함수 인자). 주소를 파일 상수로 바로 쓰는 API 클래스는 생성자로 주소를 받게 하고 provider 에서 넘긴다. 테스트는 `templates/mock_http_client.dart` 를 `patrol_test/support/` 에 복사하고 클라이언트를 `MockHttpClient()` 로 바꾼다. 이 래퍼가 티켓 헤더, `mockRequests` 기록, 목 누락 기록을 맡는다(Dio의 `mockInterceptor()` 와 같은 일).
+  ```dart
+  final apiBaseUrlProvider = Provider<String>((ref) => _baseUrl);
+  final httpClientProvider = Provider<http.Client>((ref) => http.Client());
+  // pumpApp: overrides 에 apiBaseUrlProvider.overrideWithValue(mockBaseUrl.toString()),
+  //                     httpClientProvider.overrideWithValue(MockHttpClient())
   ```
 - **현재 위치를 쓰는 앱**(0단계 표): `Geolocator` 를 화면이나 상태 클래스에서 바로 부르면, 그 호출을 아래 모양의 클래스로 옮기고 DI(get_it 등록 또는 Riverpod provider)로 얻게 한다. 로직은 그대로 옮긴다(동작 보존). 3단계의 `FakeLocation` 이 이 클래스를 상속한다.
   ```dart
@@ -139,7 +164,7 @@ sed -i '' 's/^hw.ramSize=.*/hw.ramSize=4096/' ~/.android/avd/ftw_2.avd/config.in
     }
     ```
     - **토큰은 ASCII로 만든다.** 토큰은 `Authorization` 헤더에 들어가고, Dio는 헤더에 한글이 있으면 요청을 보내지 않고 실패한다(목 서버에는 아무것도 오지 않는다). 화면에 보일 이름(`김미나`)과 토큰(`token-test`)은 따로 둔다.
-    - 앱의 저장 함수가 있으면 그것을 부른다. 없어서 저장 키(`'accessToken'`)를 직접 쓰면, 그 키를 앱 어디서 가져왔는지 주석에 적는다(앱 쪽 키가 바뀌면 조용히 깨진다).
+    - 앱의 저장 함수가 있으면 그것을 부른다(예: `await SessionCubit(prefs).signIn('token-test', '김미나');`). 없어서 저장 키(`'accessToken'`)를 직접 쓰면, 그 키를 앱 어디서 가져왔는지 주석에 적는다(앱 쪽 키가 바뀌면 조용히 깨진다).
   - **Riverpod 앱:** 1단계 provider 를 `ProviderScope` 의 `overrides` 로 바꾼다. 테스트마다 `key: UniqueKey()` 를 줘야 상태가 새로 만들어진다(`getIt.reset()` 에 해당).
     ```dart
     await $.pumpWidgetAndSettle(ProviderScope(
@@ -149,11 +174,12 @@ sed -i '' 's/^hw.ramSize=.*/hw.ramSize=4096/' ~/.android/avd/ftw_2.avd/config.in
         apiBaseUrlProvider.overrideWithValue(mockBaseUrl.toString()),
         extraInterceptorsProvider.overrideWithValue([mockInterceptor()]),
         if (location != null) locationServiceProvider.overrideWithValue(location),
+        // package:http 앱은 extraInterceptorsProvider 대신 httpClientProvider.overrideWithValue(MockHttpClient())
       ],
       child: const App(),                                             // main() 과 같은 루트 위젯
     ));
     ```
-  - 현재 위치를 쓰는 앱만: 같은 파일에 위치 서비스를 상속한 `FakeLocation` 을 만들고 `pumpApp` 에 `LocationService? location` 인자를 둔다. 서버를 목 서버로 바꾸듯 위치도 테스트가 정한다.
+  - 현재 위치를 쓰는 앱만(`import 'package:geolocator/geolocator.dart';` 필요): 같은 파일에 위치 서비스를 상속한 `FakeLocation` 을 만들고 `pumpApp` 에 `LocationService? location` 인자를 둔다. 서버를 목 서버로 바꾸듯 위치도 테스트가 정한다.
     ```dart
     class FakeLocation extends LocationService {
       FakeLocation({required this.lat, required this.lng}) : granted = true;  // 권한 허용, 위치 (lat, lng)

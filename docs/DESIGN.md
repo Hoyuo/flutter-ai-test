@@ -180,3 +180,9 @@ void main() {
 - iOS 시뮬레이터(iPhone 17, Xcode 27.2, Swift Package Manager 프로젝트): Android만 설치돼 있던 앱에 설치 스킬의 iOS 단계를 Sonnet이 문서만 보고 따라 했다. 3분 36초, 첫 시도에 `SETUP-1` PASS(5/5, 변이 2번 검출). 그 뒤 Android에서 쓴 CF-101~103 테스트를 고치지 않고 iOS에서 돌렸고 결과가 Android와 같았다(13/13 의심 0건, 7/9 좌표 버그, 12/13 정렬 버그, 각 3~4분).
 - `--device auto` 는 Android 기기가 켜져 있으면 Android만, 없으면 iOS 시뮬레이터만 고른다. 한 티켓의 check 와 mutate 가 다른 플랫폼에서 돌면 결과를 비교할 수 없어서다.
 - 목 서버 v0.3.0: 지금까지는 임시로 복사한 옛 버전으로 실험했다. 패키지가 GitHub에 올라가 있어 설치 스킬대로 git 의존성(`e4cbf77`)으로 바꾸고 `SETUP-1`(5/5)과 CF-102(7/9, 같은 버그 2건)를 다시 돌려 결과가 같음을 확인했다.
+
+**2026-12-03, 같은 카페 앱의 `package:http` 판과 Bloc 판(R8).** 코드, PRD, 심은 버그 2개는 같고 바꾼 것만 다르다.
+- `package:http` 판(Riverpod + http): 목 서버 패키지는 Dio 요청만 `mockRequests` 에 남겨서, 설치 스킬에 `http.Client` 래퍼 템플릿(`templates/mock_http_client.dart`)을 두었다. 요청을 같은 `RequestOptions` 모양으로 바꿔 넣는다(목 서버는 고치지 않음). 설치(Sonnet) 7분, `SETUP-1` PASS(로그인 요청 본문을 `mockRequests` 로 확인). 티켓: CF-101 PASS 의심 0건, CF-102 PASS 좌표 버그 잡음(쿼리 값은 문자열), CF-103 첫 실행은 에이전트가 PRD와 반대인 항목(두 번 누르면 채운 별)을 목록에 쓰고 잠가 막혔고, 새로 돌린 실행은 PASS 정렬 버그 잡음.
+- Bloc 판(Cubit, `main()` 에서 Dio 생성, DI 컨테이너 없음): 설치(Sonnet)가 `main()` 본문을 `buildApp({baseUrl, interceptors, location})` 으로 스스로 빼냈고 `SETUP-1` PASS. 티켓: CF-101 PASS 의심 0건, CF-102 PASS 좌표 버그 잡음, CF-103 PASS 정렬 버그 잡음. CF-103 첫 에이전트(Haiku)는 기기가 붐벼 `mutate` 가 15분을 넘기자 백그라운드 결과를 기다리지 않고 끝냈다(같은 모델로 이어서 마침. 작성 스킬에 "결과가 나올 때까지 기다린다"를 넣음).
+- 남은 결정: 잠근 목록에 에이전트 자신의 실수(PRD와 반대인 항목)가 있으면 지금은 빠져나갈 길이 없다(사람의 `abort` 뿐).
+

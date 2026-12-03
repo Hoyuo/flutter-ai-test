@@ -14,6 +14,8 @@ ftw() { python3 .claude/skills/flutter-test-write/scripts/ftw.py "$@"; }
 
 Bash 도구는 호출마다 새 셸이므로 **같은 명령 안에서** 정의한다: `ftw() { python3 .claude/skills/flutter-test-write/scripts/ftw.py "$@"; }; ftw check FD-102 --device emulator-5554`.
 
+`check` 와 `mutate` 는 기기가 붐비면 15분을 넘길 수 있다. Bash 호출에 가장 긴 시간 제한을 주고, 백그라운드로 넘어가면 그 명령이 끝나 결과가 나올 때까지 기다린다. 결과를 보기 전에 다음 단계로 가거나 작업을 끝내지 않는다.
+
 끝나는 조건은 하나다: `ftw check <티켓> --device <기기>` 가 `PASS` 를 출력한다.
 
 `check` 와 `mutate` 는 목 서버를 띄우고 기기에서 앱을 빌드해 돌린다(서버를 따로 띄우지 않는다). 몇 분 걸리고, 다른 작업이 기기를 쓰고 있으면 기다린다. Bash 도구의 timeout 을 **900000**(15분)으로 주고, 백그라운드로 돌리지 말고 끝날 때까지 기다린다.
@@ -127,7 +129,7 @@ void main() {
 - 테스트 파일 이름은 짧게(`b3_test.dart`, `cart_test.dart`). 폴더, 파일 이름, 테스트 이름을 합친 길이가 길면 게이트가 막는다.
 - 목록 문장의 작은따옴표 안 문구는 테스트 코드에 글자 그대로 쓴다.
 - **테스트 절반 이상은 화면 밖도 확인한다:** 앱이 보낸 요청이나 서버 상태(`await mock.currentScenario()`). 게이트는 테스트 본문에 `mockRequests` 나 `mock.currentScenario(` 가 직접 있어야 센다. 도우미 함수로 감싸면 세지 않는다.
-  - `mockRequests` 는 Dio `RequestOptions` 목록이다. 쓰는 필드: `.path`, `.method`, `.data`(본문), `.queryParameters`, `.headers`.
+  - `mockRequests` 는 Dio `RequestOptions` 목록이다. 쓰는 필드: `.path`, `.method`, `.data`(본문), `.queryParameters`, `.headers`. `package:http` 앱(설치 때 `MockHttpClient` 를 둔 앱)도 같은 목록에 들어오지만 `.queryParameters` 값이 문자열이다(`'37.5665'`).
 - 기다릴 때는 `await $(...).waitUntilVisible();`. 네트워크 응답은 `pumpAndSettle` 보다 늦게 올 수 있다. `sleep`, `Future.delayed` 금지.
 - 스크롤 목록 아래쪽 위젯은 화면 밖이라 `waitUntilVisible` 이 "Found 1 widget" 인데도 시간 초과가 난다. `await $(K.addressField).scrollTo();` 로 먼저 화면에 올린다.
 - 시간이 지나야 하는 것(주기 조회의 다음 호출, 스낵바가 사라지기)은 `await $.pump(const Duration(seconds: 3));` 로 기다린 뒤 확인한다. `waitUntilGone` 은 없다.
@@ -135,6 +137,7 @@ void main() {
 - **현재 위치가 필요한 화면**(배달원 출근 등): `support/app.dart` 에 `FakeLocation` 이 있으면 `await pumpApp($, signedInAs: 'COURIER', location: FakeLocation(lat: 37.5665, lng: 126.978));` 처럼 위치를 정해 준다. 권한 거부는 `location: FakeLocation.denied()`. 그러면 요청 본문의 좌표를 그 값으로 확인할 수 있다. 에뮬레이터의 실제 위치 조회는 응답하지 않을 수 있으니 `location` 없이 쓰는 것은 권한 팝업 자체를 확인하는 테스트뿐이다. 위도와 경도는 서로 다른 값으로 둔다(뒤바뀜을 잡으려고).
 - 위치 권한 같은 시스템 팝업: `if (await $.platform.mobile.isPermissionDialogVisible(timeout: const Duration(seconds: 5))) await $.platform.mobile.grantPermissionWhenInUse();` 거부는 `denyPermission()`. 기본 대기 시간은 1초라 팝업이 늦게 뜨면 놓친다. `timeout` 을 꼭 준다.
 - 홈으로 나갔다 오기: `$.platform.mobile.pressHome()` → `openApp()`.
+- 글자 입력: `await $(K.emailField).enterText('mina@example.com');` 버튼이 비활성인지: `expect($.tester.widget<FilledButton>(find.byKey(K.loginButton)).onPressed, isNull);` (`package:flutter/material.dart` import 필요)
 - 앱 안에서 이전 화면으로: `await $.tester.pageBack();` (화면 위쪽 뒤로 버튼을 누른다. 뒤로 버튼이 없는 화면에서는 실패한다). 시스템 뒤로 가기(`$.platform.android.pressBack()`)는 앱이 닫혀 남은 테스트가 멈춘 적이 있으니 꼭 필요할 때만 쓴다.
 - 없는 API를 지어내지 않는다. 쓸 수 있는 것은 3단계에서 읽은 파일과 위 예시에 있는 것뿐이다.
 
